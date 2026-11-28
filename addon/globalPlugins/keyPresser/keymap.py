@@ -123,13 +123,15 @@ def _parseNumber(text):
 
 
 TEXT_PREFIX = "text:"
+TRAILING_ESCAPES = {" ": "\\s", "\t": "\\t"}
+UNESCAPES = {"n": "\n", "s": " ", "t": "\t"}
 
 
 def escapeText(value):
 	escaped = value.replace("\\", "\\\\").replace(",", "\\,").replace("|", "\\|")
 	escaped = escaped.replace("\r\n", "\\n").replace("\r", "\\n").replace("\n", "\\n")
-	body = escaped.rstrip(" ")
-	return body + "\\s" * (len(escaped) - len(body))
+	body = escaped.rstrip(" \t")
+	return body + "".join(TRAILING_ESCAPES[character] for character in escaped[len(body):])
 
 
 def unescapeText(value):
@@ -137,7 +139,7 @@ def unescapeText(value):
 	pending = False
 	for character in value:
 		if pending:
-			result.append({"n": "\n", "s": " "}.get(character, character))
+			result.append(UNESCAPES.get(character, character))
 			pending = False
 		elif character == "\\":
 			pending = True
@@ -271,12 +273,36 @@ KEY_CATEGORIES = (
 )
 
 MODIFIER_ORDER = ("ctrl", "shift", "alt", "win")
-MODIFIER_TOKENS = {"ctrl", "control", "shift", "alt", "win", "windows"}
+MODIFIER_TOKENS = {"ctrl": "ctrl", "control": "ctrl", "shift": "shift", "alt": "alt", "win": "win", "windows": "win"}
 
 DISPLAY_NAMES = {}
+KEY_NAMES = {}
 for _category, _entries in KEY_CATEGORIES:
 	for _label, _spec in _entries:
 		DISPLAY_NAMES.setdefault(_spec, _label)
+		_vk = VK_ALIASES.get(_spec, MODIFIER_ALIASES.get(_spec))
+		if _vk is not None:
+			KEY_NAMES.setdefault(_vk, _spec)
+
+GENERIC_MODIFIERS = {
+	0x10: "shift", 0xA0: "shift", 0xA1: "shift",
+	0x11: "ctrl", 0xA2: "ctrl", 0xA3: "ctrl",
+	0x12: "alt", 0xA4: "alt", 0xA5: "alt",
+	0x5B: "win", 0x5C: "win",
+}
+
+
+def keyName(vk):
+	return KEY_NAMES.get(vk) or "vk:0x%02X" % vk
+
+
+def parseChord(spec):
+	if not spec.strip():
+		raise ValueError("No key has been chosen.")
+	if "," in spec or spec.strip().lower().startswith((TEXT_PREFIX, RANDOM_PREFIX, "wait:")):
+		raise ValueError("Only a single key or key combination can be held down.")
+	kind, keys = parseStep(spec.strip())
+	return keys
 
 
 def splitEscaped(text, separator):
@@ -344,7 +370,7 @@ def splitStep(step):
 	for token in step.split("+"):
 		token = token.strip()
 		if token.lower() in MODIFIER_TOKENS and token != step.strip():
-			modifiers.append(token.lower())
+			modifiers.append(MODIFIER_TOKENS[token.lower()])
 		else:
 			base = token
 	if not base and modifiers:

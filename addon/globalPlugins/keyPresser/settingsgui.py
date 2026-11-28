@@ -1,4 +1,6 @@
 import copy
+import re
+import time
 
 import addonHandler
 import gui
@@ -8,9 +10,13 @@ from gui import guiHelper
 from gui.settingsDialogs import SettingsPanel
 
 from . import keymap
+from .engine import parseClock
+from .keywatch import KeyRecorder
 from .store import (
-	MODE_VALUES, MOUSE_BUTTON_VALUES, SEND_METHOD_VALUES,
-	getStore, newProfile, newSequence,
+	MODE_VALUES, MOUSE_BUTTON_VALUES, MOUSE_TARGET_VALUES, SEND_METHOD_VALUES, SEQUENCE_LIMITS,
+	START_MODE_VALUES, USER_KEY_ACTION_VALUES,
+	assignUniqueIds, exportProfiles, getStore, importProfiles, makeUniqueName, newProfile,
+	newProfileId, newSequence,
 )
 
 try:
@@ -22,7 +28,19 @@ NOTICE_TITLE = _("Warning")
 
 NOTICE_TEXT = _("This add-on was written for experiments only. I don't encourage cheating with this.")
 
-MODE_LABELS = (_("Keys and text"), _("Mouse button"))
+MODE_LABELS = (_("Keys and text"), _("Hold a key down until stopped"), _("Mouse button"))
+MOUSE_TARGET_LABELS = (
+	_("Where the mouse is at that moment"),
+	_("At the saved position below"),
+	_("At the NVDA navigator object, as it is when you start"),
+)
+START_MODE_LABELS = (
+	_("After the delay above"),
+	_("At a set time of day"),
+	_("After a number of minutes"),
+)
+USER_KEY_ACTION_LABELS = (_("Nothing"), _("Pause the presser"), _("Stop the presser"))
+RECORDING_IDLE_LIMIT = 60
 METHOD_VALUES = SEND_METHOD_VALUES
 METHOD_LABELS = (
 	_("Scan codes, best for games, SDL and DirectInput"),
@@ -36,6 +54,8 @@ BUTTON_LABELS = (
 
 
 RAW_CATEGORY = _("Raw code")
+PROFILE_WILDCARD = _("Key Presser profiles (*.json)|*.json|All files (*.*)|*.*")
+UNSAFE_FILE_CHARACTERS = re.compile(r'[\\/:*?"<>|]')
 
 
 def indexOf(values, value):
@@ -217,6 +237,107 @@ class RandomStepDialog(wx.Dialog):
 		event.Skip()
 
 
+class RecordDialog(wx.Dialog):
+
+	def __init__(self, parent):
+		super().__init__(parent, title=_("Record steps"))
+		self.steps = []
+		self._recorder = None
+		mainSizer = wx.BoxSizer(wx.VERTICAL)
+		helper = guiHelper.BoxSizerHelper(self, orientation=wx.VERTICAL)
+		helper.addItem(wx.StaticText(self, label=_(
+			"Press Start recording, then press the keys of the sequence. "
+			"Press Escape when you are done. While recording, every key you press is captured "
+			"and does not reach any program or NVDA."
+		)))
+		self.pauseCheck = helper.addItem(wx.CheckBox(self, label=_("Record the &pauses between the keys")))
+		self.startButton = helper.addItem(wx.Button(self, label=_("&Start recording")))
+		self.startButton.Bind(wx.EVT_BUTTON, self.onStart)
+		self.stepsList = helper.addLabeledControl(
+			_("Recorded steps:"), wx.ListBox, size=(360, 130), style=wx.LB_SINGLE
+		)
+		helper.addDialogDismissButtons(self.CreateButtonSizer(wx.OK | wx.CANCEL))
+		self.Bind(wx.EVT_WINDOW_DESTROY, self.onDestroy)
+		self.Bind(wx.EVT_CLOSE, self.onClose)
+		self._idleTimer = wx.Timer(self)
+		self.Bind(wx.EVT_TIMER, self.onIdle, self._idleTimer)
+		self._lastKeyAt = 0
+		mainSizer.Add(helper.sizer, border=guiHelper.BORDER_FOR_DIALOGS, flag=wx.ALL)
+		mainSizer.Fit(self)
+		self.SetSizer(mainSizer)
+		self.CentreOnScreen()
+		self.startButton.SetFocus()
+
+	def onStart(self, event):
+		if self._recorder is not None:
+			return
+		self.steps = []
+		self.stepsList.Set([])
+		self._recorder = KeyRecorder(self._receiveStep, self._receiveFinish, self.pauseCheck.Value)
+		if not self._recorder.start():
+			self._recorder.stop()
+			self._recorder = None
+			gui.messageBox(
+				_("The keyboard could not be watched, so nothing can be recorded."),
+				_("Key Presser"), wx.OK | wx.ICON_ERROR, self
+			)
+			return
+		self._lastKeyAt = time.monotonic()
+		self._idleTimer.Start(1000)
+		self.startButton.Disable()
+		self.pauseCheck.Disable()
+		ui.message(_("Recording, press Escape to finish"))
+
+	def _receiveStep(self, step):
+		wx.CallAfter(self._addStep, step)
+
+	def _receiveFinish(self):
+		wx.CallAfter(self._finish)
+
+	def _addStep(self, step):
+		if self._recorder is None:
+			return
+		self._lastKeyAt = time.monotonic()
+		self.steps.append(step)
+		self.stepsList.Append(keymap.describeStep(step))
+		if not step.startswith("wait:"):
+			ui.message(keymap.describeStep(step))
+
+	def onIdle(self, event):
+		if self._recorder is not None and time.monotonic() - self._lastKeyAt > RECORDING_IDLE_LIMIT:
+			self._finish()
+
+	def _stopRecorder(self):
+		self._idleTimer.Stop()
+		recorder = self._recorder
+		self._recorder = None
+		if recorder is not None:
+			recorder.stop()
+
+	def _finish(self):
+		if self._recorder is None:
+			return
+		self._stopRecorder()
+		self.startButton.Enable()
+		self.pauseCheck.Enable()
+		if self.steps:
+			ui.message(_("Recording finished, {count} steps. Press OK to add them.").format(count=len(self.steps)))
+			self.stepsList.Selection = 0
+			self.stepsList.SetFocus()
+		else:
+			ui.message(_("Recording finished, nothing was recorded"))
+			self.startButton.SetFocus()
+
+	def onClose(self, event):
+		self._stopRecorder()
+		event.Skip()
+
+	def onDestroy(self, event):
+		if event.GetEventObject() is self:
+			self._stopRecorder()
+		event.Skip()
+
+
 class NoticeDialog(wx.Dialog):
 
 	def __init__(self, parent):
@@ -309,6 +430,12 @@ class KeyPresserPanel(SettingsPanel):
 		self.deleteButton = buttonHelper.addButton(profileBox, label=_("&Delete"))
 		self.deleteButton.Bind(wx.EVT_BUTTON, self.onDeleteProfile)
 		profileHelper.addItem(buttonHelper)
+		fileButtonHelper = guiHelper.ButtonHelper(wx.HORIZONTAL)
+		self.exportButton = fileButtonHelper.addButton(profileBox, label=_("Export to &file..."))
+		self.exportButton.Bind(wx.EVT_BUTTON, self.onExportProfile)
+		self.importButton = fileButtonHelper.addButton(profileBox, label=_("Impor&t from file..."))
+		self.importButton.Bind(wx.EVT_BUTTON, self.onImportProfile)
+		profileHelper.addItem(fileButtonHelper)
 
 		actionBox = wx.StaticBox(self, label=_("What to send"))
 		actionHelper = helper.addItem(
@@ -333,6 +460,14 @@ class KeyPresserPanel(SettingsPanel):
 		self.deleteSequenceButton = sequenceButtonHelper.addButton(actionBox, label=_("De&lete sequence"))
 		self.deleteSequenceButton.Bind(wx.EVT_BUTTON, self.onDeleteSequence)
 		self.keysGroup.addItem(sequenceButtonHelper)
+		self.repeatEdit = self.keysGroup.addLabeledControl(
+			_("Times the selected sequence runs in each round:"), wx.SpinCtrl,
+			min=SEQUENCE_LIMITS["repeat"][0], max=SEQUENCE_LIMITS["repeat"][1]
+		)
+		self.everyEdit = self.keysGroup.addLabeledControl(
+			_("Run the selected sequence only once every this many rounds, 1 for every round:"), wx.SpinCtrl,
+			min=SEQUENCE_LIMITS["every"][0], max=SEQUENCE_LIMITS["every"][1]
+		)
 		self.keysList = self.keysGroup.addLabeledControl(
 			_("&Steps of the selected sequence, played in order:"),
 			wx.ListBox, size=(360, 130), style=wx.LB_SINGLE
@@ -356,15 +491,35 @@ class KeyPresserPanel(SettingsPanel):
 		self.moveDownButton.Bind(wx.EVT_BUTTON, self.onMoveDown)
 		self.advancedButton = keysButtonHelper.addButton(actionBox, label=_("T&ype the sequence..."))
 		self.advancedButton.Bind(wx.EVT_BUTTON, self.onAdvanced)
+		self.recordButton = keysButtonHelper.addButton(actionBox, label=_("Rec&ord..."))
+		self.recordButton.Bind(wx.EVT_BUTTON, self.onRecord)
 		self.keysGroup.addItem(keysButtonHelper)
-		self.methodChoice = self.keysGroup.addLabeledControl(
+		actionHelper.addItem(self.keysGroup)
+
+		self.holdGroup = guiHelper.BoxSizerHelper(actionBox, orientation=wx.VERTICAL)
+		self.holdKeyText = self.holdGroup.addLabeledControl(
+			_("Key held down:"), wx.TextCtrl, style=wx.TE_READONLY
+		)
+		self.holdKeyButton = self.holdGroup.addItem(wx.Button(actionBox, label=_("Choose the key to hold...")))
+		self.holdKeyButton.Bind(wx.EVT_BUTTON, self.onChooseHoldKey)
+		actionHelper.addItem(self.holdGroup)
+		self.methodChoice = actionHelper.addLabeledControl(
 			_("Sending m&ethod:"), wx.Choice, choices=list(METHOD_LABELS)
 		)
-		actionHelper.addItem(self.keysGroup)
 
 		self.mouseGroup = guiHelper.BoxSizerHelper(actionBox, orientation=wx.VERTICAL)
 		self.buttonChoice = self.mouseGroup.addLabeledControl(
 			_("Mouse &button:"), wx.Choice, choices=list(BUTTON_LABELS)
+		)
+		self.mouseTargetChoice = self.mouseGroup.addLabeledControl(
+			_("Where to click:"), wx.Choice, choices=list(MOUSE_TARGET_LABELS)
+		)
+		self.mouseTargetChoice.Bind(wx.EVT_CHOICE, self.onModeChanged)
+		self.mouseXEdit = self.mouseGroup.addLabeledControl(
+			_("Saved position, horizontal pixel:"), wx.SpinCtrl, min=-100000, max=100000
+		)
+		self.mouseYEdit = self.mouseGroup.addLabeledControl(
+			_("Saved position, vertical pixel:"), wx.SpinCtrl, min=-100000, max=100000
 		)
 		actionHelper.addItem(self.mouseGroup)
 
@@ -391,7 +546,17 @@ class KeyPresserPanel(SettingsPanel):
 			_("&Delay before the first action, in milliseconds:"), wx.SpinCtrl, min=0, max=600000
 		)
 		self.countdownCheck = timingHelper.addItem(
-			wx.CheckBox(timingBox, label=_("Speak a &countdown during that delay"))
+			wx.CheckBox(timingBox, label=_("Speak a &countdown before the first action"))
+		)
+		self.startModeChoice = timingHelper.addLabeledControl(
+			_("When to start:"), wx.Choice, choices=list(START_MODE_LABELS)
+		)
+		self.startModeChoice.Bind(wx.EVT_CHOICE, self.onModeChanged)
+		self.startTimeEdit = timingHelper.addLabeledControl(
+			_("Start time, as hours and minutes, for example 14:30:"), wx.TextCtrl
+		)
+		self.startMinutesEdit = timingHelper.addLabeledControl(
+			_("Start after this many minutes:"), wx.SpinCtrl, min=0, max=1440
 		)
 
 		limitBox = wx.StaticBox(self, label=_("Limits and feedback"))
@@ -407,6 +572,12 @@ class KeyPresserPanel(SettingsPanel):
 		self.appEdit = limitHelper.addLabeledControl(
 			_("Only run while one of these pro&grams is in the foreground, separated by semicolons, empty for any:"),
 			wx.TextCtrl,
+		)
+		self.stopClosedCheck = limitHelper.addItem(
+			wx.CheckBox(limitBox, label=_("Stop when none of these programs is running any more"))
+		)
+		self.userKeyChoice = limitHelper.addLabeledControl(
+			_("When you press a key yourself while it runs:"), wx.Choice, choices=list(USER_KEY_ACTION_LABELS)
 		)
 		self.progressEdit = limitHelper.addLabeledControl(
 			_("Announce the action c&ount every this many actions, 0 to never announce:"),
@@ -448,7 +619,12 @@ class KeyPresserPanel(SettingsPanel):
 		return [sequence["name"] for sequence in self._sequences]
 
 	def _sequenceLabel(self, sequence):
-		return "%s (%s)" % (sequence["name"], _("on") if sequence["enabled"] else _("off"))
+		details = [_("on") if sequence["enabled"] else _("off")]
+		if sequence.get("repeat", 1) > 1:
+			details.append(_("{count} times").format(count=sequence["repeat"]))
+		if sequence.get("every", 1) > 1:
+			details.append(_("every {count} rounds").format(count=sequence["every"]))
+		return "%s (%s)" % (sequence["name"], ", ".join(details))
 
 	def _refreshSequenceList(self, selection=-1):
 		self.sequenceList.Set([self._sequenceLabel(sequence) for sequence in self._sequences])
@@ -462,12 +638,23 @@ class KeyPresserPanel(SettingsPanel):
 
 	def _loadSequence(self, index):
 		self._sequenceIndex = index
-		self._steps = keymap.splitSpec(self._sequences[index]["steps"])
+		sequence = self._sequences[index]
+		self._steps = keymap.splitSpec(sequence["steps"])
+		self.repeatEdit.Value = sequence.get("repeat", 1)
+		self.everyEdit.Value = sequence.get("every", 1)
 		self._refreshKeysList(0)
 
 	def _collectSequence(self):
-		if self._sequences:
-			self._sequences[self._sequenceIndex]["steps"] = keymap.joinSteps(self._steps)
+		if not self._sequences:
+			return
+		sequence = self._sequences[self._sequenceIndex]
+		sequence["steps"] = keymap.joinSteps(self._steps)
+		changed = sequence.get("repeat") != self.repeatEdit.Value or sequence.get("every") != self.everyEdit.Value
+		sequence["repeat"] = self.repeatEdit.Value
+		sequence["every"] = self.everyEdit.Value
+		if changed:
+			self.sequenceList.SetString(self._sequenceIndex, self._sequenceLabel(sequence))
+			self.sequenceList.Check(self._sequenceIndex, sequence["enabled"])
 
 	def _loadProfile(self, index):
 		profile = self._profiles[index]
@@ -477,6 +664,16 @@ class KeyPresserPanel(SettingsPanel):
 		self._refreshSequenceList(0)
 		self._loadSequence(0)
 		self.buttonChoice.Selection = indexOf(BUTTON_VALUES, profile["mouseButton"])
+		self.mouseTargetChoice.Selection = indexOf(MOUSE_TARGET_VALUES, profile["mouseTarget"])
+		self.mouseXEdit.Value = profile["mouseX"]
+		self.mouseYEdit.Value = profile["mouseY"]
+		self._holdKey = profile["holdKey"]
+		self.holdKeyText.Value = keymap.describeStep(self._holdKey)
+		self.startModeChoice.Selection = indexOf(START_MODE_VALUES, profile["startMode"])
+		self.startTimeEdit.Value = profile["startTime"]
+		self.startMinutesEdit.Value = profile["startMinutes"]
+		self.stopClosedCheck.Value = profile["stopWhenClosed"]
+		self.userKeyChoice.Selection = indexOf(USER_KEY_ACTION_VALUES, profile["userKeyAction"])
 		self.methodChoice.Selection = indexOf(METHOD_VALUES, profile["sendMethod"])
 		self.intervalEdit.Value = profile["intervalMs"]
 		self.jitterEdit.Value = profile["jitterMs"]
@@ -500,6 +697,15 @@ class KeyPresserPanel(SettingsPanel):
 		self._collectSequence()
 		profile["sequences"] = copy.deepcopy(self._sequences)
 		profile["mouseButton"] = BUTTON_VALUES[self.buttonChoice.Selection]
+		profile["mouseTarget"] = MOUSE_TARGET_VALUES[self.mouseTargetChoice.Selection]
+		profile["mouseX"] = self.mouseXEdit.Value
+		profile["mouseY"] = self.mouseYEdit.Value
+		profile["holdKey"] = self._holdKey
+		profile["startMode"] = START_MODE_VALUES[self.startModeChoice.Selection]
+		profile["startTime"] = self.startTimeEdit.Value.strip()
+		profile["startMinutes"] = self.startMinutesEdit.Value
+		profile["stopWhenClosed"] = self.stopClosedCheck.Value
+		profile["userKeyAction"] = USER_KEY_ACTION_VALUES[self.userKeyChoice.Selection]
 		profile["sendMethod"] = METHOD_VALUES[self.methodChoice.Selection]
 		profile["intervalMs"] = self.intervalEdit.Value
 		profile["jitterMs"] = self.jitterEdit.Value
@@ -519,13 +725,46 @@ class KeyPresserPanel(SettingsPanel):
 	def _updateEnabledFields(self):
 		mode = MODE_VALUES[self.modeChoice.Selection]
 		self.keysGroup.sizer.ShowItems(mode == "keys")
+		self.holdGroup.sizer.ShowItems(mode == "hold")
 		self.mouseGroup.sizer.ShowItems(mode == "mouse")
-		self.stepEdit.Enable(mode != "mouse")
-		self.typingEdit.Enable(mode != "mouse")
+		self.methodChoice.Enable(mode != "mouse")
+		self.stepEdit.Enable(mode == "keys")
+		self.typingEdit.Enable(mode == "keys")
+		self.intervalEdit.Enable(mode != "hold")
+		self.jitterEdit.Enable(mode != "hold")
+		self.holdEdit.Enable(mode != "hold")
+		self.repetitionsEdit.Enable(mode != "hold")
+		self.progressEdit.Enable(mode != "hold")
+		atPosition = MOUSE_TARGET_VALUES[self.mouseTargetChoice.Selection] == "position"
+		self.mouseXEdit.Enable(atPosition)
+		self.mouseYEdit.Enable(atPosition)
+		startMode = START_MODE_VALUES[self.startModeChoice.Selection]
+		self.startDelayEdit.Enable(startMode == "delay")
+		self.startTimeEdit.Enable(startMode == "time")
+		self.startMinutesEdit.Enable(startMode == "minutes")
 		self.Layout()
 
 	def onModeChanged(self, event):
 		self._updateEnabledFields()
+
+	def onChooseHoldKey(self, event):
+		with KeyPickerDialog(self, self._holdKey) as dialog:
+			if dialog.ShowModal() != wx.ID_OK or not dialog.step:
+				return
+			self._holdKey = dialog.step
+		self.holdKeyText.Value = keymap.describeStep(self._holdKey)
+		self.holdKeyButton.SetFocus()
+
+	def onRecord(self, event):
+		with RecordDialog(self) as dialog:
+			if dialog.ShowModal() != wx.ID_OK or not dialog.steps:
+				return
+			steps = list(dialog.steps)
+		index = self._selectedStep()
+		position = index + 1 if index >= 0 else len(self._steps)
+		self._steps[position:position] = steps
+		self._refreshKeysList(position)
+		self.keysList.SetFocus()
 
 	def onAddKey(self, event):
 		with KeyPickerDialog(self) as dialog:
@@ -676,7 +915,7 @@ class KeyPresserPanel(SettingsPanel):
 					return
 				self._steps[index] = keymap.buildTextStep(dialog.value)
 		elif step.lower().startswith("wait:"):
-			current = int(step.split(":", 1)[1] or 0)
+			current = max(0, min(600000, int(step.split(":", 1)[1] or 0)))
 			with wx.NumberEntryDialog(
 				self, _("Length of the pause, in milliseconds:"), _("Milliseconds:"),
 				_("Edit pause"), current, 0, 600000
@@ -784,6 +1023,7 @@ class KeyPresserPanel(SettingsPanel):
 		self._collectProfile(self._index)
 		clone = copy.deepcopy(self._profiles[self._index])
 		clone["name"] = name
+		clone["id"] = newProfileId()
 		self._appendProfile(clone)
 
 	def onRenameProfile(self, event):
@@ -812,17 +1052,82 @@ class KeyPresserPanel(SettingsPanel):
 		self._refreshProfileChoice()
 		self._loadProfile(self._index)
 
+	def onExportProfile(self, event):
+		if not self._validateCurrent():
+			return
+		self._collectProfile(self._index)
+		profile = self._profiles[self._index]
+		fileName = UNSAFE_FILE_CHARACTERS.sub("_", profile["name"]).strip() or "profile"
+		with wx.FileDialog(
+			self, _("Export the profile"), defaultFile=fileName + ".json",
+			wildcard=PROFILE_WILDCARD, style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT
+		) as dialog:
+			if dialog.ShowModal() != wx.ID_OK:
+				return
+			path = dialog.GetPath()
+		try:
+			exportProfiles(path, [profile])
+		except (OSError, ValueError) as error:
+			gui.messageBox(
+				_("The profile could not be exported: {reason}").format(reason=error),
+				_("Key Presser"), wx.OK | wx.ICON_ERROR, self
+			)
+			return
+		ui.message(_("Profile {name} exported").format(name=profile["name"]))
+
+	def onImportProfile(self, event):
+		if not self._validateCurrent():
+			return
+		with wx.FileDialog(
+			self, _("Import profiles"), wildcard=PROFILE_WILDCARD,
+			style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST
+		) as dialog:
+			if dialog.ShowModal() != wx.ID_OK:
+				return
+			path = dialog.GetPath()
+		try:
+			imported = importProfiles(path)
+		except (OSError, ValueError) as error:
+			gui.messageBox(
+				_("The file could not be imported: {reason}").format(reason=error),
+				_("Key Presser"), wx.OK | wx.ICON_ERROR, self
+			)
+			return
+		self._collectProfile(self._index)
+		assignUniqueIds(imported, [profile["id"] for profile in self._profiles])
+		names = []
+		for profile in imported:
+			profile["name"] = makeUniqueName(profile["name"], self._names())
+			self._profiles.append(profile)
+			names.append(profile["name"])
+		self._index = len(self._profiles) - 1
+		self._refreshProfileChoice()
+		self._loadProfile(self._index)
+		self.profileChoice.SetFocus()
+		if len(names) == 1:
+			message = _("Imported the profile {names}. Press OK to keep it.")
+		else:
+			message = _("Imported {count} profiles: {names}. Press OK to keep them.")
+		ui.message(message.format(count=len(names), names=", ".join(names)))
+
 	def onShowNotice(self, event):
 		showNotice()
 
 	def _validateCurrent(self):
 		mode = MODE_VALUES[self.modeChoice.Selection]
+		checks = []
 		if mode == "keys":
+			checks.append((lambda: keymap.parseSpec(keymap.joinSteps(self._steps)), self.keysList))
+		if mode == "hold":
+			checks.append((lambda: keymap.parseChord(self._holdKey), self.holdKeyButton))
+		if START_MODE_VALUES[self.startModeChoice.Selection] == "time":
+			checks.append((lambda: parseClock(self.startTimeEdit.Value), self.startTimeEdit))
+		for check, control in checks:
 			try:
-				keymap.parseSpec(keymap.joinSteps(self._steps))
+				check()
 			except ValueError as error:
 				gui.messageBox(str(error), _("Key Presser"), wx.OK | wx.ICON_ERROR, self)
-				self.keysList.SetFocus()
+				control.SetFocus()
 				return False
 		return True
 

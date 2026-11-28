@@ -1,4 +1,4 @@
-Key Presser 1.0 for NVDA
+Key Presser 1.1 for NVDA
 ========================
 
 Warning
@@ -9,14 +9,14 @@ The same warning is shown once, the first time the add-on runs.
 
 What is in this archive
 -----------------------
-keyPresser-1.0.nvda-addon   the add-on, this is the file you install
+keyPresser-1.1.nvda-addon   the add-on, this is the file you install
 documentation.html          the full manual, open it in any browser
 install.txt                 this file
 
 
 How to install
 --------------
-Press enter on keyPresser-1.0.nvda-addon, or open NVDA menu, Tools, Add-on store,
+Press enter on keyPresser-1.1.nvda-addon, or open NVDA menu, Tools, Add-on store,
 Install from external source, and choose that file. Confirm the prompt, then restart
 NVDA when it offers to.
 
@@ -27,6 +27,7 @@ First steps
 -----------
 NVDA+y            open the settings
 NVDA+j            start or stop
+NVDA+shift+j      pause or resume
 NVDA+z            stop immediately, from anywhere
 NVDA+alt+z        switch to the next profile
 
@@ -35,9 +36,9 @@ countdown of three. Open the settings with NVDA+y to change what is sent, how of
 and when it should stop on its own. Everything else is explained in
 documentation.html.
 
-More commands, such as reporting the status or nudging the interval while it runs,
-have no gesture until you give them one, in NVDA menu, Preferences, Input gestures,
-under the Key Presser category.
+More commands, such as reporting the status, nudging the interval while it runs,
+or starting one particular profile, have no gesture until you give them one, in
+NVDA menu, Preferences, Input gestures, under the Key Presser category.
 
 
 Where the settings live

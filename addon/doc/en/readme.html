@@ -31,17 +31,30 @@ the settings and NVDA Remote even if you have not closed it yet.</p>
 <tr><td>NVDA+j</td><td>Starts or stops the presser with the active profile.</td></tr>
 <tr><td>NVDA+z</td><td>Stops the presser immediately, from anywhere.</td></tr>
 <tr><td>NVDA+alt+z</td><td>Switches to the next profile.</td></tr>
-<tr><td>Unassigned</td><td>Reports the status: profile, interval and how many actions were sent.</td></tr>
+<tr><td>NVDA+shift+j</td><td>Pauses the presser, or resumes it if it is paused. The action count and the time left are kept, so the run carries on from where it was.</td></tr>
+<tr><td>Unassigned</td><td>Reports the status: running, paused or waiting to start, profile, interval, how many actions were sent, and how many actions or how much time is left if the run has a limit.</td></tr>
 <tr><td>Unassigned</td><td>Increases the interval of the active profile by 50 milliseconds.</td></tr>
 <tr><td>Unassigned</td><td>Decreases the interval of the active profile by 50 milliseconds.</td></tr>
 <tr><td>Unassigned</td><td>Locks the active profile to the program currently in the foreground.</td></tr>
 <tr><td>Unassigned</td><td>Removes the program restriction from the active profile.</td></tr>
+<tr><td>Unassigned</td><td>Saves the current mouse position in the active profile and makes the profile click there.</td></tr>
 <tr><td>Unassigned</td><td>Shows the warning again.</td></tr>
+<tr><td>Unassigned, one per profile</td><td>Starts that profile directly, or stops it if it is the one running. If another profile is running, it is stopped first.</td></tr>
 </table>
 
 <p>The unassigned commands can be given a gesture in NVDA menu, Preferences, Input
 gestures, under the Key Presser category. The interval commands work while the presser is
 running, so you can speed it up or slow it down live.</p>
+
+<p>Every profile gets its own command in that category, named "Starts or stops the Key
+Presser profile" followed by the profile's name. Give your Attack profile a gesture, for
+example, and you can start it straight away without stepping through the other profiles
+with NVDA+alt+z. The command stays attached to the profile when you rename it. A new
+profile only appears in Input gestures after you press OK or Apply in the settings.</p>
+
+<p>Pausing with NVDA+shift+j takes effect at once, even in the middle of a sequence. When
+you resume, the interrupted sequence starts again from its first step, and that round is
+not counted. NVDA+j while paused stops the presser as usual.</p>
 
 <h2>Settings</h2>
 
@@ -55,17 +68,42 @@ Apply.</p>
 like with New, Duplicate, Rename and Delete, then move between them with NVDA+alt+z
 without opening the settings at all.</p>
 
+<p><strong>Export to file</strong> saves the selected profile in a file, so you can keep a
+backup or give it to someone else. <strong>Import from file</strong> adds the profiles from
+such a file to your list. If a profile with the same name already exists, the imported one
+gets a number after its name. Imported profiles are only kept once you press OK or Apply.
+Import also accepts the add-on's own <code>settings.json</code>, which is handy for
+restoring a full backup.</p>
+
 <h3>What to send</h3>
 
 <ul>
-<li><strong>Mode</strong>: keys and text, or a mouse button. Only the controls that belong to
-the chosen mode are shown, so there is nothing irrelevant to tab past.</li>
+<li><strong>Mode</strong>: keys and text, holding a key down, or a mouse button. Only the
+controls that belong to the chosen mode are shown, so there is nothing irrelevant to tab
+past.</li>
+<li><strong>Hold a key down until stopped</strong>: this mode presses one key, or one
+combination such as Shift+W, and keeps it down for the whole run, which is what many games
+need for walking or running. Choose the key with the "Choose the key to hold" button, which
+opens the same chooser as Add key. The key is let go when you stop or pause the presser,
+when another program comes to the front while the program restriction is set, and when the
+time limit runs out. It is pressed again when you resume or come back to the program. The
+interval, the hold time and the repetition limit do not apply in this mode, so those boxes
+are greyed out.</li>
 <li><strong>Sequences</strong>: a profile holds as many sequences as you like, each with a
 name and a tick box. Only the ticked ones run, one after another, in the order they appear
 in the list; the unticked ones stay exactly as they are for later. Space toggles the tick,
 the arrow keys move between sequences, and New, Duplicate, Rename and Delete manage the
 list. This is how you keep, say, an Attack sequence and a Chat sequence side by side and
 turn one off without losing it.</li>
+<li><strong>Times the selected sequence runs in each round</strong> and <strong>run the
+selected sequence only once every this many rounds</strong>: each sequence has these two
+numbers of its own. A round is one pass through all the ticked sequences, and the interval is
+the wait between rounds. If Attack runs 5 times in each round and Chat only once every 10
+rounds, every round sends Attack five times in a row, and the chat message goes out in the
+first round, the eleventh, the twenty-first and so on. Both are 1 by default, which is how
+earlier versions behaved. The list shows the numbers next to the name when they are not 1.
+Each round counts as one action for the action count and the repetition limit, even a round
+where a sequence was skipped.</li>
 <li><strong>Steps of the selected sequence</strong>: the steps played in order whenever
 that sequence runs. Keys and pieces of text live in the same list, so a step can be a key,
 a whole sentence, or a pause, in whatever order you like. Nothing has to be typed by hand;
@@ -82,8 +120,8 @@ editing, numpad, modifier keys, locks and system, media, punctuation, and raw co
 together cover 124 keys.</li>
 <li><strong>Add text</strong> opens a multi line box. The text is sent as Unicode
 characters, so it works whatever the keyboard layout is, and every line break in the box
-becomes a real Enter press. Commas, backslashes and spaces at the end of the text are
-handled for you.</li>
+becomes a real Enter press. Commas, backslashes, and spaces or tabs at the end of the text
+are handled for you.</li>
 <li><strong>Add random</strong> makes one step that has several options, one of which is
 picked at random every single time the step runs. Choose whether the options are plain
 texts or keys, then write one option per line. Use it so a repeated message is never quite
@@ -96,18 +134,33 @@ they say.</li>
 <li><strong>Raw code</strong> is the last category in the chooser. It takes
 <code>vk:0x41</code> for a virtual key code or <code>sc:0x1E</code> for a scan code, for
 games that expect an exact hardware code.</li>
+<li><strong>Record</strong> opens a small window where you press the keys yourself instead
+of picking them. Press Start recording, play the keys, then press Escape. Every key and
+combination is added as a step, and NVDA reads each one as it is recorded. If "Record the
+pauses between the keys" is ticked, the time between your presses is added as pause steps,
+on top of the pause between steps under Timing. Press OK to insert the steps after the one
+that is selected. While recording, your keys are captured and do not reach NVDA or any
+other program, so NVDA commands do not work until you press Escape. If you press nothing
+for a minute, the recording ends by itself.</li>
 <li><strong>Type the sequence</strong> is there if you would rather write the whole thing
 out at once, in the comma separated form, for example
 <code>ctrl+a, w, wait:500, f5</code>. A text step is written as
 <code>text:hello</code>, and inside it a comma is written <code>\,</code>, a line break
-<code>\n</code>, a backslash <code>\\</code>, and a space at the very end of the text
-<code>\s</code>. Spaces around the plus sign of a combination are allowed, so
+<code>\n</code>, a backslash <code>\\</code>, a space at the very end of the text
+<code>\s</code>, and a tab at the very end <code>\t</code>. Spaces around the plus sign of a combination are allowed, so
 <code>ctrl + a</code> means the same as <code>ctrl+a</code>. The sequence is checked before
 it is accepted, and the result goes straight back into the list.</li>
 </ul>
 </li>
 <li><strong>Mouse button</strong>: left, right, middle, the fourth and fifth buttons, or
 the wheel up and down.</li>
+<li><strong>Where to click</strong>: where the mouse is at that moment, which is how earlier
+versions worked; at the saved position, given in pixels in the two boxes below it; or at the
+centre of the NVDA navigator object. For the navigator object, the position is taken once,
+when you start the presser, so move the navigator to the right place before you press
+NVDA+j. The easiest way to fill in the saved position is to route the mouse where you want
+it, for example with NVDA+numpad slash, and then use the command that saves the mouse
+position, which you can give a gesture in Input gestures.</li>
 <li><strong>Sending method</strong>: scan codes are the default and are what games and
 SDL applications expect. Switch to virtual key codes if a standard window ignores the
 key.</li>
@@ -132,6 +185,12 @@ kept separate from the pause between steps so that a long pause between steps do
 also slow the typing to a crawl.</li>
 <li><strong>Delay before the first action</strong>, with an optional spoken countdown, so
 you have time to switch to the target window after starting.</li>
+<li><strong>When to start</strong>: after the delay above, which is the default; at a set time
+of day, written as hours and minutes such as <code>14:30</code>; or after a number of
+minutes, up to a full day. If the time you give has already passed today, the presser starts
+at that time tomorrow. Press NVDA+j as usual, and it tells you when it will start, then waits.
+With the countdown ticked, the last five seconds are counted out loud. The status command
+tells you how long is left, and NVDA+j or NVDA+z cancels the wait.</li>
 </ul>
 
 <h3>Limits and feedback</h3>
@@ -143,6 +202,19 @@ seconds</strong>, either of which ends the run on its own. Zero means unlimited.
 executable names separated by semicolons, for example <code>game.exe; player.exe</code>. The
 presser pauses whenever another window takes focus and resumes when the target returns.
 The name can also be captured from the foreground window with a gesture.</li>
+<li><strong>Stop when none of these programs is running any more</strong>: without this,
+the presser waits forever after the game closes. With it ticked, it checks once a second,
+while it is waiting, whether any of the listed programs is still open, and stops when none
+is. It only works together with the program list above.</li>
+<li><strong>When you press a key yourself while it runs</strong>: nothing, pause the
+presser, or stop it. The add-on marks every key it sends, so it can tell its own keys apart
+from yours. This is a safety net for when you forget that it is running and start typing.
+Keys pressed together with the NVDA key are ignored, so NVDA+shift+j, NVDA+j and NVDA+z still
+work as usual, and so are Shift, Control, Alt and Windows on their own. A key that was
+already held down when the presser started counts only once you let it go and press it
+again. Watching only begins after the start delay, so you can still switch windows during
+the countdown. Any key that the add-on did not send itself counts as yours, and that
+includes keys typed into this computer through NVDA Remote.</li>
 <li><strong>Announce the action count</strong> every so many actions.</li>
 <li><strong>Beeps</strong> when starting, pausing, resuming and stopping.</li>
 <li><strong>Spoken status messages</strong>.</li>
@@ -164,6 +236,9 @@ is also running elevated.</li>
 long key hold, and any key that is still held down is released.</li>
 <li>The add-on does nothing on secure screens, such as the Windows logon screen and User
 Account Control prompts.</li>
+<li>Gestures you give to Key Presser commands without the NVDA key, for example
+Control+Shift+F12, count as your own key press if "When you press a key yourself" is set to
+pause or stop. Use gestures with the NVDA key if you rely on that option.</li>
 </ul>
 
 </body>

@@ -45,6 +45,8 @@ PATH_LENGTH = 512
 MAX_PATH_LENGTH = 32768
 
 ERROR_ACCESS_DENIED = 5
+TH32CS_SNAPPROCESS = 0x00000002
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
 
 class InputBlockedError(Exception):
@@ -92,6 +94,27 @@ class INPUT(ctypes.Structure):
 	_fields_ = (("type", wintypes.DWORD), ("u", _InputUnion))
 
 
+class PROCESSENTRY32W(ctypes.Structure):
+	_fields_ = (
+		("dwSize", wintypes.DWORD),
+		("cntUsage", wintypes.DWORD),
+		("th32ProcessID", wintypes.DWORD),
+		("th32DefaultHeapID", ULONG_PTR),
+		("th32ModuleID", wintypes.DWORD),
+		("cntThreads", wintypes.DWORD),
+		("th32ParentProcessID", wintypes.DWORD),
+		("pcPriClassBase", wintypes.LONG),
+		("dwFlags", wintypes.DWORD),
+		("szExeFile", wintypes.WCHAR * 260),
+	)
+
+
+kernel32.Process32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+kernel32.Process32FirstW.restype = wintypes.BOOL
+kernel32.Process32NextW.argtypes = (wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+kernel32.Process32NextW.restype = wintypes.BOOL
+
+
 user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
 user32.SendInput.restype = wintypes.UINT
 user32.MapVirtualKeyW.argtypes = (wintypes.UINT, wintypes.UINT)
@@ -108,6 +131,12 @@ kernel32.QueryFullProcessImageNameW.argtypes = (
 kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
 kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
 kernel32.CloseHandle.restype = wintypes.BOOL
+kernel32.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+user32.SetCursorPos.argtypes = (ctypes.c_int, ctypes.c_int)
+user32.SetCursorPos.restype = wintypes.BOOL
+user32.GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
+user32.GetCursorPos.restype = wintypes.BOOL
 winmm.timeBeginPeriod.argtypes = (wintypes.UINT,)
 winmm.timeBeginPeriod.restype = wintypes.UINT
 winmm.timeEndPeriod.argtypes = (wintypes.UINT,)
@@ -312,3 +341,31 @@ def getForegroundExecutable(maxAgeSeconds=0.0):
 	name = _queryExecutable(window)
 	_foregroundCache = (window, name, now)
 	return name
+
+
+def moveMouse(x, y):
+	user32.SetCursorPos(int(x), int(y))
+
+
+def getMousePosition():
+	point = wintypes.POINT()
+	if not user32.GetCursorPos(ctypes.byref(point)):
+		return None
+	return point.x, point.y
+
+
+def getRunningExecutables():
+	snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+	if not snapshot or snapshot == INVALID_HANDLE_VALUE:
+		return None
+	names = set()
+	try:
+		entry = PROCESSENTRY32W()
+		entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+		found = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+		while found:
+			names.add(entry.szExeFile.lower())
+			found = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+	finally:
+		kernel32.CloseHandle(snapshot)
+	return names
