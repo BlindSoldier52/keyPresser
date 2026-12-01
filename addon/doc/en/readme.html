@@ -176,7 +176,9 @@ switched to their highest resolution while it is running.</li>
 random on every cycle, so the rhythm is not perfectly mechanical.</li>
 <li><strong>Hold</strong>: how long each key or button stays down. Some games ignore
 presses that are shorter than one frame, so raise this to 30 or 50 milliseconds if a game
-does not react.</li>
+does not react. After each press the key also stays up for at least this long, so that a
+game sees it let go before the next press; the fastest rate is therefore one press every two
+hold times.</li>
 <li><strong>Pause between steps</strong>: the gap between one step of a sequence and the
 next. Raise it when a key needs time to take effect before the next step arrives, for
 example a key that opens a chat box before the text is typed.</li>

@@ -475,7 +475,7 @@ class PressEngine:
 			if self._count % every == 0:
 				for _ in range(repeat):
 					steps.extend(sequenceSteps)
-		stepDelay = profile["stepDelayMs"] / 1000.0
+		stepDelay = max(profile["stepDelayMs"] / 1000.0, hold)
 		lastIndex = len(steps) - 1
 		for index, step in enumerate(steps):
 			if interrupt.is_set():
@@ -631,8 +631,8 @@ class PressEngine:
 				self._message("%d" % self._count)
 			if profile["repetitions"] > 0 and self._count >= profile["repetitions"]:
 				return "stopped, all repetitions were completed"
-			nextTime += self._nextInterval(profile)
 			now = time.perf_counter()
+			nextTime = max(nextTime + self._nextInterval(profile), now + profile["holdMs"] / 1000.0)
 			if nextTime <= now:
 				nextTime = now
 				time.sleep(0)

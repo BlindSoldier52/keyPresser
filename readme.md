@@ -18,7 +18,7 @@ The window does not block NVDA while it is open, so you can keep using the NVDA 
 
 ## 3. Installing
 
-Press Enter on `keyPresser-1.1.nvda-addon`, confirm the question, then restart NVDA when it offers to. Alternatively, open the NVDA menu, go to Tools, then Add-on store, choose Install from external source, and pick the file.
+Press Enter on `keyPresser-1.11.nvda-addon`, confirm the question, then restart NVDA when it offers to. Alternatively, open the NVDA menu, go to Tools, then Add-on store, choose Install from external source, and pick the file.
 
 The add-on needs NVDA 2019.3 or newer. It is meant to work on every version from there up, which is why it avoids anything that only exists in recent releases.
 
@@ -87,7 +87,7 @@ By default it clicks wherever the mouse is. It can also move the mouse to a save
 
 The interval can be anything from 1 millisecond to one hour. The add-on schedules each press against the clock rather than against the previous press, so it does not drift during long runs.
 
-You can also add a random variation to the interval, choose how long each key is held down, set the pause between the steps of a sequence, and set the typing speed of text steps. Some games ignore very short presses, so if a game does not react, raise the hold time to 30 or 50 milliseconds.
+You can also add a random variation to the interval, choose how long each key is held down, set the pause between the steps of a sequence, and set the typing speed of text steps. Some games ignore very short presses, so if a game does not react, raise the hold time to 30 or 50 milliseconds. After each press the key also stays up for at least as long as it was held down, because a game that checks the keyboard once per frame would otherwise never see it let go. So the fastest rate is one press every two hold times, and with a hold of 30 milliseconds that is about 16 presses a second.
 
 Instead of the short delay before the first action, the presser can wait until a set time of day, such as 14:30, or for a number of minutes.
 

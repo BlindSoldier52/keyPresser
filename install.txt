@@ -1,4 +1,4 @@
-Key Presser 1.1 for NVDA
+Key Presser 1.11 for NVDA
 ========================
 
 Warning
@@ -9,14 +9,14 @@ The same warning is shown once, the first time the add-on runs.
 
 What is in this archive
 -----------------------
-keyPresser-1.1.nvda-addon   the add-on, this is the file you install
+keyPresser-1.11.nvda-addon   the add-on, this is the file you install
 documentation.html          the full manual, open it in any browser
 install.txt                 this file
 
 
 How to install
 --------------
-Press enter on keyPresser-1.1.nvda-addon, or open NVDA menu, Tools, Add-on store,
+Press enter on keyPresser-1.11.nvda-addon, or open NVDA menu, Tools, Add-on store,
 Install from external source, and choose that file. Confirm the prompt, then restart
 NVDA when it offers to.
 
